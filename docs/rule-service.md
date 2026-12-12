@@ -395,7 +395,8 @@ service = Service(
     repository,
     id="my-service",           # Service identifier for tracing/logging
     global_ctx={},             # Shared context accessible from all rules
-    node_sorter=None           # Custom function to control node ordering
+    node_sorter=None,          # Custom function to control node ordering
+    node_key=None              # Custom key to control node ordering (see below)
 )
 ```
 
@@ -422,7 +423,11 @@ def lookup_external_data(ctx):
 ```
 
 ### Custom Node Sorting
-The `node_sorter` parameter allows you to override the default node ordering (which uses the `order` attribute on rules). This is an advanced feature for scenarios where the default ordering is insufficient:
+The `node_sorter` and `node_key` parameters let you override the default node ordering (which
+uses the `order` attribute on rules). These are advanced features for scenarios where the default
+ordering is insufficient, and are mutually exclusive - set at most one.
+
+`node_sorter` takes a two-argument comparator, called to compare pairs of nodes directly:
 
 ```python
 def custom_sorter(node_a, node_b):
@@ -431,6 +436,23 @@ def custom_sorter(node_a, node_b):
 
 service = Service(repo, node_sorter=custom_sorter)
 ```
+
+If your ordering can instead be expressed as a single value computed from one node - as
+`custom_sorter` above effectively is, since it only looks at `rule.order` - prefer `node_key`: a
+one-argument function returning a sortable key (an `int`, `str`, `Decimal`, or tuple of those):
+
+```python
+def custom_key(node):
+    return node.rule.order
+
+service = Service(repo, node_key=custom_key)
+```
+
+`node_key` is the better choice whenever your ordering is key-decomposable like this: it's
+computed once per node rather than compared pairwise against every other node already placed,
+which matters for fact-heavy transactions with many nodes. Reach for `node_sorter` only when the
+ordering genuinely depends on comparing two nodes against each other and can't be reduced to an
+independent per-node key.
 
 ## Handling Rule Transactions
 Once the service has been initialized, transactions are processed using the `Service.execute(...)` function. Example of an invocation is shown below:

@@ -1,8 +1,7 @@
 # Reduce `node_sorter`/comparator insertion cost in `core/graph.py`
 
-Status: **IN PROGRESS (2026-12-12)** — Phase 1 implemented and verified (`src/knowledgenet/core/graph.py`,
-`test/unit/test_graph.py`). Phase 2 is a design-only placeholder: do not implement until the
-proposed API change is discussed and agreed with the user.
+Status: **DONE (2026-12-12)** — both phases implemented and verified. Phase 2's API shape (below)
+was discussed and agreed with the user before building.
 
 ## Context
 
@@ -108,9 +107,24 @@ chain spliced in O(1) once the neighbor is known — to the comparator path:
   since neither `autoins`'s checksum suite nor `profile_engine.py` currently exercises the
   comparator path at all.
 
-## Phase 2 — `node_key`-based ordinal-style fast path (API change — DISCUSS BEFORE BUILDING)
+## Phase 2 — `node_key`-based ordinal-style fast path (API change)
 
-### Design sketch (not agreed — starting point for discussion only)
+**DONE (2026-12-12).** Built as agreed below, with the open questions resolved as follows:
+mutually-exclusive with `node_sorter` (`ValueError` if both are set - checked in `Graph.__init__`,
+the single choke point every construction path goes through, rather than duplicating the check in
+`Session`/`Service` too); `node_key` fully replaces default ordering rather than composing with
+`rule.order` (symmetric with how `node_sorter` already behaves); keys must support direct `<`
+(typed `Any` internally in `core/graph.py` - `Hashable` alone doesn't guarantee `<` to mypy);
+`docs/rule-service.md`'s "Custom Node Sorting" section updated with a `node_key` example and
+guidance on when to prefer it. `uv run mypy src/knowledgenet` clean; `uv run pytest -q` green, 143
+passed (7 new `test_graph.py` cases mirroring Phase 1's comparator coverage, plus a call-count
+test proving `key_func` is called exactly once per insert - not O(log n) like the comparator path,
+let alone O(n²) - and 2 new `test_node_sorter.py` end-to-end cases via `Service`, one of them the
+mutual-exclusion check). Not yet done: the Phase 1 vs. Phase 2 wall-time/call-count benchmark
+comparison and `docs/rule-service.md`'s cross-check against the reporting application's actual
+`node_sorter` (to confirm it's really key-decomposable in practice, not just in the docs' example).
+
+### Design sketch (as built)
 
 For callers whose ordering reduces to a key computed independently per node (no need to compare
 pairs at all), bypass comparison-based insertion entirely: compute `key(node)` once, and use the

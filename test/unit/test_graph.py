@@ -324,3 +324,82 @@ def test_comparator_call_count_is_logarithmic_not_linear():
     # over n * ceil(log2(n)) (~4500, the binary search's actual cost).
     bound = n * math.ceil(math.log2(n)) * 4
     assert calls <= bound, f"comparator called {calls} times, expected <= {bound}"
+
+def test_key_func_based_insert():
+    # key_func analogue of test_comparator_based_insert.
+    g = Graph(str(uuid.uuid4()), key_func=lambda obj: obj.val)
+    g.add(C(1))
+    g.add(C(3))
+    g.add(C(0))
+    g.add(C(2))
+    g.add(C(4))
+    g.add(C(-1))
+    result = g.to_list()
+    assert len(result) == 6
+    for i in range(0, len(result)):
+        assert i-1 == result[i].val
+
+def test_key_func_disregard_ordinal():
+    '''Verify that even if we supply an ordinal, it is not used when key_func is specified'''
+    g = Graph(str(uuid.uuid4()), key_func=lambda obj: obj.val)
+    g.add(C(1), 9)
+    g.add(C(3), 8)
+    g.add(C(0), 7)
+    g.add(C(2), 6)
+    g.add(C(4), 5)
+    g.add(C(-1), 4)
+    result = g.to_list()
+    assert len(result) == 6
+    for i in range(0, len(result)):
+        assert i-1 == result[i].val
+
+def test_key_func_ties_preserve_insertion_order():
+    g = Graph(str(uuid.uuid4()), key_func=lambda obj: obj.val)
+    a, b, c = C(5), C(5), C(5)
+    g.add(a)
+    g.add(b)
+    g.add(c)
+    assert g.to_list() == [a, b, c]
+    d = C(5)
+    g.add(d)
+    e = C(10)
+    g.add(e)
+    assert g.to_list() == [a, b, c, d, e]
+
+def test_key_func_delete_tail_of_tied_run_then_reinsert():
+    g = Graph(str(uuid.uuid4()), key_func=lambda obj: obj.val)
+    node_a = g.add(C(5))
+    node_b = g.add(C(5))
+    g.delete_element(node_b)  # tail of the value-5 tied run
+    node_c = g.add(C(5))      # must land after 'a', the new tail
+    assert g.to_list() == [node_a.obj, node_c.obj]
+
+def test_key_func_delete_only_element_at_value_then_insert_neighbor():
+    g = Graph(str(uuid.uuid4()), key_func=lambda obj: obj.val)
+    node_a = g.add(C(1))
+    node_b = g.add(C(5))   # value 5's only element
+    node_c = g.add(C(10))
+    g.delete_element(node_b)
+    node_d = g.add(C(5))   # re-introducing value 5 must slot between 1 and 10 again
+    assert g.to_list() == [node_a.obj, node_d.obj, node_c.obj]
+
+def test_key_func_called_once_per_insert_not_per_comparison():
+    # The point of key_func over a comparator: O(1) key computations per
+    # insert (plus a dict/bisect lookup), not O(log n) pairwise comparisons.
+    calls = 0
+    def counting_key(obj):
+        nonlocal calls
+        calls += 1
+        return obj.val
+
+    g = Graph(str(uuid.uuid4()), key_func=counting_key)
+    n = 500
+    for i in range(n):
+        g.add(C(i))
+    assert len(g.to_list()) == n
+    assert calls == n, f"key_func called {calls} times, expected exactly {n}"
+
+def test_graph_rejects_both_comparator_and_key_func():
+    import pytest
+    with pytest.raises(ValueError):
+        Graph(str(uuid.uuid4()), comparator=lambda obj,other: 0, key_func=lambda obj: obj)
