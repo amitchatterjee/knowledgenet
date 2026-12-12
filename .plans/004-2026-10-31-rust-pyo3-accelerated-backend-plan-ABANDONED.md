@@ -1,6 +1,11 @@
 # Rust/PyO3-accelerated backend for Graph, Factset indexes, and perm.py
 
-Status: **NOT STARTED (2026-10-31)** — plan only, no code/build/CI changes made yet.
+Status: **ABANDONED (2026-12-12)** — explored on a separate `feature/rustify` branch (not merged
+into `develop`): Phases 1-5 were implemented and measured there, but the 2x+ end-to-end target was
+not reached and wasn't reachable within this plan's scope. The user decided to abandon the
+Rust/PyO3 approach entirely — it adds build/CI/packaging complexity (toolchain, maturin,
+per-platform wheels) without enough performance gain to justify it. `knowledgenet` stays pure
+Python; this plan is not resumed and `feature/rustify` will not be merged.
 
 ## Context
 
