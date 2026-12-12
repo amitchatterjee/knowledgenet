@@ -258,3 +258,69 @@ def test_last_pointer_tracks_tail_through_adds_and_deletes():
     assert g.last is node_b
     g.delete_element(node_b)
     assert g.last is not None and g.last.obj == 'c'
+
+def test_comparator_ties_preserve_insertion_order():
+    # Comparator analogue of test_same_ordinal_ties_preserve_insertion_order:
+    # equal-comparing elements must keep insertion order, matching the old
+    # linear scan's behavior (it only inserts-before on a strict < 0).
+    g = Graph(str(uuid.uuid4()), comparator=lambda obj,other: obj.val - other.val)
+    a, b, c = C(5), C(5), C(5)
+    g.add(a)
+    g.add(b)
+    g.add(c)
+    assert g.to_list() == [a, b, c]
+    d = C(5)
+    g.add(d)
+    e = C(10)
+    g.add(e)
+    assert g.to_list() == [a, b, c, d, e]
+
+def test_comparator_delete_tail_of_tied_run_then_reinsert():
+    g = Graph(str(uuid.uuid4()), comparator=lambda obj,other: obj.val - other.val)
+    node_a = g.add(C(5))
+    node_b = g.add(C(5))
+    g.delete_element(node_b)  # tail of the value-5 tied run
+    node_c = g.add(C(5))      # must land after 'a', the new tail
+    assert g.to_list() == [node_a.obj, node_c.obj]
+
+def test_comparator_delete_middle_of_tied_run_removes_correct_element():
+    g = Graph(str(uuid.uuid4()), comparator=lambda obj,other: obj.val - other.val)
+    node_a = g.add(C(5))
+    node_b = g.add(C(5))
+    node_c = g.add(C(5))
+    g.delete_element(node_b)  # middle of the tied run, not the tail - the
+                               # case that needs identity, not just position
+    node_d = g.add(C(5))      # must land after 'c', the new tail
+    assert g.to_list() == [node_a.obj, node_c.obj, node_d.obj]
+
+def test_comparator_delete_only_element_at_value_then_insert_neighbor():
+    g = Graph(str(uuid.uuid4()), comparator=lambda obj,other: obj.val - other.val)
+    node_a = g.add(C(1))
+    node_b = g.add(C(5))   # value 5's only element
+    node_c = g.add(C(10))
+    g.delete_element(node_b)
+    node_d = g.add(C(5))   # re-introducing value 5 must slot between 1 and 10 again
+    assert g.to_list() == [node_a.obj, node_d.obj, node_c.obj]
+
+def test_comparator_call_count_is_logarithmic_not_linear():
+    import math
+    calls = 0
+    def counting_comparator(obj, other):
+        nonlocal calls
+        calls += 1
+        return obj.val - other.val
+
+    g = Graph(str(uuid.uuid4()), comparator=counting_comparator)
+    n = 500
+    # Strictly increasing insertion order: the adversarial case for the old
+    # O(graph size) linear scan, since every insert used to walk the entire
+    # list before landing at the end.
+    for i in range(n):
+        g.add(C(i))
+    assert len(g.to_list()) == n
+
+    # O(n log n), not O(n^2): a generous bound, well under n*(n-1)/2
+    # (~125000 for n=500, what the old linear scan would cost) but well
+    # over n * ceil(log2(n)) (~4500, the binary search's actual cost).
+    bound = n * math.ceil(math.log2(n)) * 4
+    assert calls <= bound, f"comparator called {calls} times, expected <= {bound}"

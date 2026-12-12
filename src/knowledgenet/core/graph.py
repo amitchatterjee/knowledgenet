@@ -36,6 +36,11 @@ class Graph:
         # comparator can't be indexed this way and nothing shows it's hot.
         self._ordinal_tail: dict[int, Element] = {}
         self._sorted_ordinals: list[int] = []
+        # Comparator path only (unused, left empty, when comparator is None):
+        # all current elements, kept in the same order as the linked list
+        # (i.e. sorted by comparator), so _add_scan/delete_element can locate
+        # a position via binary search instead of a full O(graph size) scan.
+        self._sorted_by_comparator: list[Element] = []
 
     def __str__(self) -> str:
         return f"Graph({self.id})"
@@ -67,31 +72,44 @@ class Graph:
 
     def _add_scan(self, obj: Hashable, ordinal: int) -> Element:
         # Comparator-based ordering: an arbitrary total order over obj, not
-        # indexable by ordinal the way the default path is. No evidence this
-        # path is ever hot in practice - kept as the original O(graph size)
-        # linear scan rather than building a general order-statistics
-        # structure for an unevidenced cost.
+        # indexable by ordinal the way the default path is. Locates the
+        # insertion point via binary search over _sorted_by_comparator
+        # (O(log n) comparator calls) instead of the O(graph size) scan this
+        # used to do, then splices into the linked list in O(1).
         if not self.first:
             first_element = Element(None, None, obj, ordinal, self._weight(None, None))
             self.first = first_element
+            self._sorted_by_comparator.append(first_element)
             return first_element
 
-        added_element: Element | None = None
-        last: Element | None = None
-        element: Element | None = self.first
-        while element:
-            ins = self.comparator(obj, element.obj) < 0 if self.comparator else False
-            if ins:
-                added_element = self._insert(obj, ordinal, element)
-                break
-            last = element
-            element = element.next
-
-        if not added_element:
+        idx = self._bisect_right_by_comparator(obj)
+        if idx < len(self._sorted_by_comparator):
+            added_element = self._insert(obj, ordinal, self._sorted_by_comparator[idx])
+        else:
+            last = self._sorted_by_comparator[-1]
             added_element = Element(last, None, obj, ordinal, self._weight(last, None))
-            if last is not None:
-                last.next = added_element
+            last.next = added_element
+        self._sorted_by_comparator.insert(idx, added_element)
         return added_element
+
+    def _bisect_right_by_comparator(self, obj: Hashable) -> int:
+        # Hand-rolled rather than bisect.bisect_right(..., key=...): that
+        # key function would need to apply uniformly to both obj (raw) and
+        # this list's entries (Elements wrapping obj), which aren't the same
+        # shape - plain binary search avoids that mismatch. Mirrors
+        # bisect_right's tie-breaking: equal-comparing elements are placed
+        # after all existing equal ones, preserving insertion order among
+        # ties, matching the scan this replaces.
+        comparator = self.comparator
+        assert comparator is not None
+        lo, hi = 0, len(self._sorted_by_comparator)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if comparator(obj, self._sorted_by_comparator[mid].obj) < 0:
+                hi = mid
+            else:
+                lo = mid + 1
+        return lo
 
     def _add_by_ordinal(self, obj: Hashable, ordinal: int) -> Element:
         tail = self._ordinal_tail.get(ordinal)
@@ -167,18 +185,21 @@ class Graph:
         if self.last is element:
             self.last = prev
 
-        if self.comparator is None and self._ordinal_tail.get(element.ordinal) is element:
-            # This element was the tail of its ordinal's contiguous run -
-            # the index needs to follow the run's new tail, or be dropped
-            # entirely if this was the run's only element.
-            ordinal = element.ordinal
-            if prev is not None and prev.ordinal == ordinal:
-                self._ordinal_tail[ordinal] = prev
-            else:
-                del self._ordinal_tail[ordinal]
-                idx = bisect.bisect_left(self._sorted_ordinals, ordinal)
-                if idx < len(self._sorted_ordinals) and self._sorted_ordinals[idx] == ordinal:
-                    self._sorted_ordinals.pop(idx)
+        if self.comparator is None:
+            if self._ordinal_tail.get(element.ordinal) is element:
+                # This element was the tail of its ordinal's contiguous run -
+                # the index needs to follow the run's new tail, or be dropped
+                # entirely if this was the run's only element.
+                ordinal = element.ordinal
+                if prev is not None and prev.ordinal == ordinal:
+                    self._ordinal_tail[ordinal] = prev
+                else:
+                    del self._ordinal_tail[ordinal]
+                    idx = bisect.bisect_left(self._sorted_ordinals, ordinal)
+                    if idx < len(self._sorted_ordinals) and self._sorted_ordinals[idx] == ordinal:
+                        self._sorted_ordinals.pop(idx)
+        else:
+            self._remove_from_comparator_index(element)
 
         for name,cursor in self.cursors.items():
             if element == cursor:
@@ -186,6 +207,19 @@ class Graph:
                 self.cursors[name] = next
 
         return next
+
+    def _remove_from_comparator_index(self, element: Element) -> None:
+        # bisect_right's tie-breaking means every element comparing equal to
+        # element.obj - this element included - sits in the run just before
+        # the returned index; scan that run backwards for this exact
+        # Element by identity, since bisect only locates a position, and
+        # several elements can tie under the comparator.
+        idx = self._bisect_right_by_comparator(element.obj)
+        i = idx - 1
+        while i >= 0 and self._sorted_by_comparator[i] is not element:
+            i -= 1
+        if i >= 0:
+            self._sorted_by_comparator.pop(i)
 
     def new_cursor(self, cursor_name: str = 'default', element: Element | None = None) -> None:
         if not element:
