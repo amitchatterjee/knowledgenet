@@ -205,6 +205,33 @@ facts = [request, validation_ctx, collector, event]
 
 Rule authors match these in their when-clauses: `Fact(named='validation-ruleset', var='ruleset_context')`.
 
+### Tables
+A `Table` wraps two-dimensional, tabular input data (for example, rows loaded from a spreadsheet, CSV, or query) into a sequence of `Row` facts that rule authors can match directly. Each `Row` carries a positional `columns` tuple plus a back-reference to its `table`.
+
+A `Table` operates in one of two modes:
+- **`run_sequentially`** (the default, `run_all=False`): only the first row is inserted up front. Rules advance through the remaining rows one at a time by calling `table.next(ctx)`.
+- **`run_all`** (`run_all=True`): every row is inserted up front and matched independently, with no ordering guarantee. `next()` raises if called on a `run_all` table.
+
+Platform engineers build the `Table` and call `kickoff()` to seed the input facts **before** calling `service.execute()`:
+
+```python
+from knowledgenet.ftypes import Table
+
+# Two-dimensional row data, e.g. loaded from a spreadsheet or query
+pricing_table = Table('pricing', rows=(
+    ('US', 'basic', 9.99),
+    ('US', 'pro', 19.99),
+    ('EU', 'basic', 10.99),
+))
+
+facts = [request]
+pricing_table.kickoff(facts)  # seeds the first Row (or all Rows, if run_all=True)
+
+result_facts = service.execute(facts)
+```
+
+Rule authors match `Row` facts and, for sequential tables, drive iteration themselves with `table.next(ctx)`. See [Tabular Data with Tables](rules-authoring.md#tabular-data-with-tables) in the Rules Authoring Guide for detailed usage.
+
 ## Providing Helper Functions for Rule Authors
 
 Platform engineers should provide utility functions that simplify common operations for rule authors. These functions encapsulate logic that rule authors shouldn't need to reimplement, such as action creation, configuration lookup, and bypass handling.
@@ -395,7 +422,8 @@ service = Service(
     repository,
     id="my-service",           # Service identifier for tracing/logging
     global_ctx={},             # Shared context accessible from all rules
-    node_sorter=None           # Custom function to control node ordering
+    node_sorter=None,          # Custom function to control node ordering
+    node_key=None              # Custom key to control node ordering (see below)
 )
 ```
 
@@ -422,7 +450,11 @@ def lookup_external_data(ctx):
 ```
 
 ### Custom Node Sorting
-The `node_sorter` parameter allows you to override the default node ordering (which uses the `order` attribute on rules). This is an advanced feature for scenarios where the default ordering is insufficient:
+The `node_sorter` and `node_key` parameters let you override the default node ordering (which
+uses the `order` attribute on rules). These are advanced features for scenarios where the default
+ordering is insufficient, and are mutually exclusive - set at most one.
+
+`node_sorter` takes a two-argument comparator, called to compare pairs of nodes directly:
 
 ```python
 def custom_sorter(node_a, node_b):
@@ -431,6 +463,23 @@ def custom_sorter(node_a, node_b):
 
 service = Service(repo, node_sorter=custom_sorter)
 ```
+
+If your ordering can instead be expressed as a single value computed from one node - as
+`custom_sorter` above effectively is, since it only looks at `rule.order` - prefer `node_key`: a
+one-argument function returning a sortable key (an `int`, `str`, `Decimal`, or tuple of those):
+
+```python
+def custom_key(node):
+    return node.rule.order
+
+service = Service(repo, node_key=custom_key)
+```
+
+`node_key` is the better choice whenever your ordering is key-decomposable like this: it's
+computed once per node rather than compared pairwise against every other node already placed,
+which matters for fact-heavy transactions with many nodes. Reach for `node_sorter` only when the
+ordering genuinely depends on comparing two nodes against each other and can't be reduced to an
+independent per-node key.
 
 ## Handling Rule Transactions
 Once the service has been initialized, transactions are processed using the `Service.execute(...)` function. Example of an invocation is shown below:

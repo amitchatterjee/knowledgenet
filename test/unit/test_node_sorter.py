@@ -39,3 +39,29 @@ def test_node_sorting_descending_value():
     assert 3 == size
     for i,each in enumerate(execution_order):
         assert each == facts[i]
+
+def node_key_asc(n:Node)->int:
+    # key_func analogue of node_sorter_asc: a key reducible from one node,
+    # rather than a comparison between two.
+    return n.when_objs[0].val
+
+def test_node_key_ascending_value():
+    execution_order = []
+    rule = Rule(id='r1',
+                when=Fact(of_type=C1, matches=lambda ctx, this: assign(ctx, c1=this)),
+                then=lambda ctx: execution_order.append(ctx.c1))
+    facts = [C1(10), C1(2), C1(1)]
+    Service(Repository('repo1',[Ruleset('rs1', [rule])]), node_key=node_key_asc).execute(facts)
+    size = len(execution_order)
+    assert 3 == size
+    for i,each in enumerate(execution_order):
+        assert each == facts[size-i-1]
+
+def test_node_sorter_and_node_key_mutually_exclusive():
+    import pytest
+    rule = Rule(id='r1',
+                when=Fact(of_type=C1, matches=lambda ctx, this: assign(ctx, c1=this)),
+                then=lambda ctx: None)
+    with pytest.raises(ValueError):
+        Service(Repository('repo1',[Ruleset('rs1', [rule])]),
+                node_sorter=node_sorter_asc, node_key=node_key_asc)
