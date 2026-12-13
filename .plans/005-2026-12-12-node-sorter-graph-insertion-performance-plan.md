@@ -171,3 +171,34 @@ Open questions to resolve with the user before writing any code:
 
 **Do not start this phase's implementation until the open questions above are discussed and
 resolved with the user.**
+
+## Phase 3 — considered and declined: caller-supplied ordinals for the initial batch
+
+**NOT PURSUED (2026-12-12).** Discussed, not built.
+
+Idea: for the specific real-world shape where each rule has one "primary" fact (the first
+`when`), let the caller pass a list/dict of ordinals for the initial fact batch alongside
+`Session.execute`'s usual params. Pre-sort that batch by the caller-supplied ordinal (zero
+comparator calls — a plain key sort, not `cmp_to_key`) and bulk-build the linked list +
+`_sorted_by_comparator` index for it in one O(n) pass, instead of n incremental
+`_bisect_right_by_comparator` inserts. `node_sorter` would continue to govern every insertion
+after the initial batch, unchanged.
+
+This is not simply "use `node_key` instead of `node_sorter`" — `Graph`'s three insertion modes
+are mutually exclusive, each with its own private auxiliary index (`_sorted_ordinals`/
+`_sorted_by_comparator`/`_sorted_keys`), fixed for the session's lifetime. Switching modes
+mid-session would leave the comparator path's `_sorted_by_comparator` empty for the initial
+batch, silently corrupting later binary searches. The viable shape would instead be a bulk
+pre-sort *within* comparator mode: sort the first batch by ordinal, build the comparator index
+from the sorted result directly (no comparator calls, no incremental array-shift), then fall
+through to the existing per-insert comparator path for everything afterward.
+
+Declined because the expected win is second-order on top of Phase 1 (which already cut the
+initial batch from O(n²) to O(n log n) comparator calls — the dominant pathology) while the risk
+is disproportionate: new API surface through `Service`/`Session`/`Graph`, plus a correctness
+contract — the supplied ordinals must induce exactly the order `node_sorter` would produce over
+the same nodes — that fails *silently* if violated (nodes insert in a subtly wrong order, no
+exception). Agreed to measure Phase 1's actual cost at the reporting application's real scale
+first; only reconsider this if that measurement shows comparator calls (not array-shift or other
+overhead) are still the bottleneck, and only with a plan for making the ordering contract fail
+loudly rather than silently.
