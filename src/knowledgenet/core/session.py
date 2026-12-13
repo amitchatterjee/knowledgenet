@@ -18,7 +18,7 @@ from knowledgenet.util import of_type
 logger = logging.getLogger(__name__)
 
 class Session:
-    def __init__(self, ruleset:Ruleset, facts: set|list, id: str, global_ctx: dict[str, object] | None = None, node_sorter: Callable[[Node, Node], int] | None = None) -> None:
+    def __init__(self, ruleset:Ruleset, facts: set|list, id: str, global_ctx: dict[str, object] | None = None, node_sorter: Callable[[Node, Node], int] | None = None, node_key: Callable[[Node], Hashable] | None = None) -> None:
         if global_ctx is None:
             global_ctx = {}
         self.id = id
@@ -32,6 +32,7 @@ class Session:
         self.global_ctx = global_ctx
         self.input_facts = facts
         self.node_sorter = node_sorter
+        self.node_key = node_key
 
     def __str__(self) -> str:
         return f"Session({self.id})"
@@ -42,7 +43,9 @@ class Session:
     @trace()
     def execute(self) -> set:
         self.output_facts = Factset()
-        self.graph = Graph(id=self.id, comparator=cast(Callable[[Hashable, Hashable], int] | None, self.node_sorter))
+        self.graph = Graph(id=self.id,
+                           comparator=cast(Callable[[Hashable, Hashable], int] | None, self.node_sorter),
+                           key_func=cast(Callable[[Hashable], Hashable] | None, self.node_key))
         # Reverse index: fact -> the graph Elements whose node.when_objs
         # references it. Lets _update_facts/_delete_facts find only the nodes
         # a changed fact could actually affect, instead of scanning every
